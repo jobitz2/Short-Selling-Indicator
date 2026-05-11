@@ -8,7 +8,6 @@ trade_log.json
 
 # Secrets / credentials
 .env
-zXZ2UAWfaObR9J
 secrets.py
 
 # Python
