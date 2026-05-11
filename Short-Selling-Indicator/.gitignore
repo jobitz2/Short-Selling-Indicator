@@ -1,0 +1,22 @@
+# State files
+live_state.json
+positions.json
+trade_log.json
+
+# Universe cache
+.universe_cache.json
+
+# Secrets / credentials
+.env
+zXZ2UAWfaObR9J
+secrets.py
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# macOS
+.DS_Store
