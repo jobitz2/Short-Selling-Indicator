@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Short Selling Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0d1117;
+    color: #e6edf3;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    min-height: 100vh;
+    padding: 24px;
+  }
+
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 28px;
+  }
+
+  header h1 {
+    font-size: 22px;
+    font-weight: 600;
+    color: #f0f6fc;
+  }
+
+  header .meta {
+    font-size: 13px;
+    color: #8b949e;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+  }
+
+  .status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #3fb950;
+    box-shadow: 0 0 6px #3fb950;
+    animation: pulse 2s infinite;
+  }
+
+  .status-dot.offline { background: #f85149; box-shadow: 0 0 6px #f85149; animation: none; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.4; }
+  }
+
+  #refresh-btn {
+    background: #238636;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 18px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.2s;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  #refresh-btn:hover { background: #2ea043; }
+  #refresh-btn:disabled { background: #3d4450; cursor: not-allowed; }
+  #refresh-btn .spinner { display: none; }
+  #refresh-btn.loading .spinner { display: inline; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+
+  .card {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 18px 20px;
+  }
+
+  .card .label {
+    font-size: 12px;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+  }
+
+  .card .value {
+    font-size: 26px;
+    font-weight: 700;
+    color: #f0f6fc;
+  }
+
+  .card .value.green { color: #3fb950; }
+  .card .value.red   { color: #f85149; }
+
+  .card .sub {
+    font-size: 13px;
+    color: #8b949e;
+    margin-top: 4px;
+  }
+
+  .portfolio-chart {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 28px;
+  }
+
+  .portfolio-chart h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 16px;
+  }
+
+  .portfolio-wrap {
+    position: relative;
+    height: 200px;
+  }
+
+  .charts {
+    display: grid;
+    grid-template-columns: 1fr 280px;
+    gap: 20px;
+    margin-bottom: 28px;
+  }
+
+  .chart-box {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 20px;
+  }
+
+  .chart-box h2, .event-box h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 16px;
+  }
+
+  .notif-section {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 28px;
+  }
+
+  .notif-section h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .notif-count {
+    background: #1f6feb;
+    color: #fff;
+    border-radius: 20px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .notif-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+
+  .notif-card {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    padding: 12px 14px;
+    border-left: 3px solid #30363d;
+    animation: slideIn 0.25s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(-6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .notif-card.enter  { border-left-color: #1f6feb; }
+  .notif-card.profit { border-left-color: #3fb950; }
+  .notif-card.loss   { border-left-color: #f85149; }
+  .notif-card.skip   { border-left-color: #6e7681; opacity: 0.65; }
+  .notif-card.info   { border-left-color: #d29922; opacity: 0.65; }
+
+  .notif-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+
+  .notif-label {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+  }
+
+  .notif-card.enter  .notif-label { color: #58a6ff; }
+  .notif-card.profit .notif-label { color: #3fb950; }
+  .notif-card.loss   .notif-label { color: #f85149; }
+  .notif-card.skip   .notif-label { color: #6e7681; }
+  .notif-card.info   .notif-label { color: #d29922; }
+
+  .notif-time {
+    font-size: 11px;
+    color: #6e7681;
+  }
+
+  .notif-ticker {
+    font-size: 18px;
+    font-weight: 700;
+    color: #f0f6fc;
+    margin-bottom: 3px;
+  }
+
+  .notif-detail {
+    font-size: 12px;
+    color: #8b949e;
+  }
+
+  .notif-pnl {
+    font-size: 15px;
+    font-weight: 700;
+    margin-top: 4px;
+  }
+
+  .notif-pnl.positive { color: #3fb950; }
+  .notif-pnl.negative { color: #f85149; }
+
+  .notif-empty {
+    color: #6e7681;
+    font-size: 13px;
+    padding: 20px 0;
+    text-align: center;
+    grid-column: 1/-1;
+  }
+
+  .chart-wrap {
+    position: relative;
+    height: 340px;
+  }
+
+  .donut-wrap {
+    position: relative;
+    height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  table th {
+    text-align: left;
+    padding: 10px 12px;
+    color: #8b949e;
+    font-weight: 500;
+    font-size: 12px;
+    text-transform: uppercase;
+    border-bottom: 1px solid #30363d;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  table th:hover { color: #f0f6fc; }
+
+  table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #21262d;
+    color: #c9d1d9;
+  }
+
+  table tr:hover td { background: #1c2128; }
+
+  .pnl-positive { color: #3fb950; font-weight: 600; }
+  .pnl-negative { color: #f85149; font-weight: 600; }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .badge.win  { background: #0d3620; color: #3fb950; }
+  .badge.loss { background: #3d0d0d; color: #f85149; }
+
+  .table-box {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 20px;
+    overflow-x: auto;
+  }
+
+  .table-box h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 16px;
+  }
+
+  .period-bar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 24px;
+  }
+
+  .period-btn {
+    background: #161b22;
+    border: 1px solid #30363d;
+    color: #8b949e;
+    border-radius: 6px;
+    padding: 6px 16px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .period-btn:hover { border-color: #8b949e; color: #f0f6fc; }
+
+  .period-btn.active {
+    background: #1f6feb;
+    border-color: #1f6feb;
+    color: #fff;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 40px;
+    color: #8b949e;
+    font-size: 14px;
+  }
+
+  .error {
+    background: #3d0d0d;
+    border: 1px solid #f85149;
+    border-radius: 8px;
+    padding: 16px;
+    color: #f85149;
+    margin-bottom: 20px;
+    display: none;
+  }
+
+  @media (max-width: 900px) {
+    .charts { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Short Selling Dashboard</h1>
+    <div class="meta">
+      <span class="status-dot offline" id="trader-dot"></span>
+      <span id="trader-status">Connecting...</span>
+      <span>|</span>
+      <span id="last-updated">—</span>
+    </div>
+  </div>
+  <button id="refresh-btn" onclick="loadData()">
+    <span class="spinner">↻</span> Refresh
+  </button>
+</header>
+
+<div class="error" id="error-box"></div>
+
+<div class="period-bar">
+  <button class="period-btn active" data-period="all"   onclick="setPeriod(this)">All Time</button>
+  <button class="period-btn"        data-period="today" onclick="setPeriod(this)">Today</button>
+  <button class="period-btn"        data-period="1w"    onclick="setPeriod(this)">1 Week</button>
+  <button class="period-btn"        data-period="1m"    onclick="setPeriod(this)">1 Month</button>
+  <button class="period-btn"        data-period="1y"    onclick="setPeriod(this)">1 Year</button>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <div class="label">Portfolio Value</div>
+    <div class="value" id="portfolio-value">—</div>
+    <div class="sub" id="dollar-pnl">—</div>
+  </div>
+  <div class="card">
+    <div class="label">Total Return</div>
+    <div class="value" id="pct-pnl">—</div>
+    <div class="sub">since entry</div>
+  </div>
+  <div class="card">
+    <div class="label">Win Rate</div>
+    <div class="value" id="win-rate">—</div>
+    <div class="sub" id="wl-count">—</div>
+  </div>
+  <div class="card">
+    <div class="label">Positions</div>
+    <div class="value" id="total-positions">—</div>
+    <div class="sub">open</div>
+  </div>
+</div>
+
+<div class="portfolio-chart">
+  <h2>Portfolio Value</h2>
+  <div class="portfolio-wrap">
+    <canvas id="portfolio-chart"></canvas>
+  </div>
+</div>
+
+<div class="charts">
+  <div class="chart-box">
+    <h2>P&L by Position</h2>
+    <div class="chart-wrap">
+      <canvas id="bar-chart"></canvas>
+    </div>
+  </div>
+  <div class="chart-box">
+    <h2>Win / Loss</h2>
+    <div class="donut-wrap">
+      <canvas id="donut-chart"></canvas>
+    </div>
+  </div>
+</div>
+
+<div class="notif-section">
+  <h2>Activity Feed <span class="notif-count" id="notif-count">0</span></h2>
+  <div class="notif-grid" id="notif-grid">
+    <div class="notif-empty">Waiting for trader activity...</div>
+  </div>
+</div>
+
+<div class="table-box">
+  <h2>All Positions</h2>
+  <table>
+    <thead>
+      <tr>
+        <th onclick="sortTable('ticker')">Ticker</th>
+        <th onclick="sortTable('entry')">Entry $</th>
+        <th onclick="sortTable('price')">Current $</th>
+        <th onclick="sortTable('pnl_pct')">P&L %</th>
+        <th onclick="sortTable('score')">Score</th>
+        <th onclick="sortTable('entry_time')">Entered</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody id="positions-table"></tbody>
+  </table>
+</div>
+
+<script>
+let portfolioChart = null;
+let barChart = null;
+let donutChart = null;
+let allPositions = [];
+let sortKey = 'pnl_pct';
+let sortAsc = false;
+let activePeriod = 'all';
+
+function setPeriod(el) {
+  document.querySelectorAll('.period-btn').forEach(b => b.classList.remove('active'));
+  el.classList.add('active');
+  activePeriod = el.dataset.period;
+  loadData();
+}
+
+async function loadData() {
+  const btn = document.getElementById('refresh-btn');
+  btn.disabled = true;
+  btn.classList.add('loading');
+
+  try {
+    const res  = await fetch('/api/data?period=' + activePeriod);
+    const data = await res.json();
+
+    if (data.error) {
+      showError(data.error);
+      return;
+    }
+
+    document.getElementById('error-box').style.display = 'none';
+    allPositions = data.positions;
+    updateCards(data.summary);
+    updatePortfolioChart(data.portfolio_history || []);
+    updateBarChart(data.positions);
+    updateDonutChart(data.summary);
+    renderTable(allPositions);
+    updateTraderStatus(data.summary);
+    renderEventLog(data.event_log || []);
+    const periods = { all:'All Time', today:'Today', '1w':'1 Week', '1m':'1 Month', '1y':'1 Year' };
+    document.getElementById('last-updated').textContent =
+      `${periods[activePeriod]} — ${data.summary.updated}`;
+
+  } catch (e) {
+    showError('Failed to fetch data: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('loading');
+  }
+}
+
+function showError(msg) {
+  const box = document.getElementById('error-box');
+  box.textContent = msg;
+  box.style.display = 'block';
+}
+
+function updatePortfolioChart(history) {
+  if (portfolioChart) portfolioChart.destroy();
+
+  const labels = history.map(h => h.time);
+  const values = history.map(h => h.value);
+  const up     = 'rgba(63, 185, 80, 0.15)';
+  const down   = 'rgba(248, 81, 73, 0.15)';
+  const latest = values[values.length - 1] || 500;
+
+  if (!history.length) {
+    // Show flat $500 line as placeholder
+    labels.push('Start');
+    values.push(500);
+  }
+
+  portfolioChart = new Chart(document.getElementById('portfolio-chart'), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        data: values,
+        borderColor:     latest >= 500 ? '#3fb950' : '#f85149',
+        backgroundColor: latest >= 500 ? up : down,
+        borderWidth: 2,
+        pointRadius: history.length < 20 ? 3 : 0,
+        pointHoverRadius: 5,
+        fill: true,
+        tension: 0.3,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => `$${ctx.raw.toFixed(2)}  (${ctx.raw >= 500 ? '+' : ''}${((ctx.raw - 500)/500*100).toFixed(2)}%)`
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: '#21262d' },
+          ticks: {
+            color: '#8b949e',
+            maxTicksLimit: 8,
+            font: { size: 11 },
+          }
+        },
+        y: {
+          grid: { color: '#21262d' },
+          ticks: {
+            color: '#8b949e',
+            callback: v => '$' + v.toFixed(0),
+          }
+        }
+      }
+    }
+  });
+}
+
+function updateCards(s) {
+  document.getElementById('portfolio-value').textContent = '$' + s.portfolio_value.toFixed(2);
+  const dpnl = document.getElementById('dollar-pnl');
+  dpnl.textContent = (s.dollar_pnl >= 0 ? '+' : '') + '$' + s.dollar_pnl.toFixed(2);
+  dpnl.className = 'sub ' + (s.dollar_pnl >= 0 ? 'pnl-positive' : 'pnl-negative');
+
+  const pct = document.getElementById('pct-pnl');
+  pct.textContent = (s.pct_pnl >= 0 ? '+' : '') + s.pct_pnl.toFixed(3) + '%';
+  pct.className = 'value ' + (s.pct_pnl >= 0 ? 'green' : 'red');
+
+  document.getElementById('win-rate').textContent = s.win_rate.toFixed(1) + '%';
+  document.getElementById('wl-count').textContent = s.wins + 'W / ' + s.losses + 'L';
+  document.getElementById('total-positions').textContent = s.total_positions;
+}
+
+function updateBarChart(positions) {
+  const labels = positions.map(p => p.ticker);
+  const values = positions.map(p => p.pnl_pct);
+  const colors = values.map(v => v >= 0 ? 'rgba(63, 185, 80, 0.8)' : 'rgba(248, 81, 73, 0.8)');
+  const borders = values.map(v => v >= 0 ? '#3fb950' : '#f85149');
+
+  if (barChart) barChart.destroy();
+  barChart = new Chart(document.getElementById('bar-chart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        data: values,
+        backgroundColor: colors,
+        borderColor: borders,
+        borderWidth: 1,
+        borderRadius: 3,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => (ctx.raw >= 0 ? '+' : '') + ctx.raw.toFixed(3) + '%'
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: '#21262d' },
+          ticks: { color: '#8b949e', callback: v => v.toFixed(1) + '%' }
+        },
+        y: {
+          grid: { color: '#21262d' },
+          ticks: { color: '#c9d1d9', font: { size: 11 } }
+        }
+      }
+    }
+  });
+}
+
+function updateDonutChart(s) {
+  if (donutChart) donutChart.destroy();
+  donutChart = new Chart(document.getElementById('donut-chart'), {
+    type: 'doughnut',
+    data: {
+      labels: ['Winning', 'Losing'],
+      datasets: [{
+        data: [s.wins, s.losses],
+        backgroundColor: ['rgba(63, 185, 80, 0.8)', 'rgba(248, 81, 73, 0.8)'],
+        borderColor: ['#3fb950', '#f85149'],
+        borderWidth: 2,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '70%',
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: { color: '#8b949e', padding: 16, font: { size: 12 } }
+        }
+      }
+    }
+  });
+}
+
+function sortTable(key) {
+  if (sortKey === key) sortAsc = !sortAsc;
+  else { sortKey = key; sortAsc = key === 'ticker'; }
+  const sorted = [...allPositions].sort((a, b) => {
+    const av = a[key], bv = b[key];
+    if (typeof av === 'string') return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+    return sortAsc ? av - bv : bv - av;
+  });
+  renderTable(sorted);
+}
+
+function renderTable(positions) {
+  const tbody = document.getElementById('positions-table');
+  if (!positions.length) {
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">No positions in this time period.</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = positions.map(p => `
+    <tr>
+      <td><strong>${p.ticker}</strong></td>
+      <td>$${p.entry.toFixed(2)}</td>
+      <td>$${p.price.toFixed(2)}</td>
+      <td class="${p.pnl_pct >= 0 ? 'pnl-positive' : 'pnl-negative'}">
+        ${p.pnl_pct >= 0 ? '+' : ''}${p.pnl_pct.toFixed(3)}%
+      </td>
+      <td>${p.score}</td>
+      <td>${p.entry_time}</td>
+      <td><span class="badge ${p.winning ? 'win' : 'loss'}">${p.winning ? 'WIN' : 'LOSS'}</span></td>
+    </tr>
+  `).join('');
+}
+
+function updateTraderStatus(s) {
+  const dot    = document.getElementById('trader-dot');
+  const status = document.getElementById('trader-status');
+  if (s.trader_running) {
+    dot.className = 'status-dot';
+    const market = s.market_open ? '🟢 Market Open' : '🔴 Market Closed';
+    const scan   = s.next_scan_in > 0
+      ? `next scan ${Math.floor(s.next_scan_in/60)}m ${s.next_scan_in%60}s`
+      : 'scanning...';
+    status.textContent = `Trader Running  |  ${market}  |  Regime: ${s.regime}  |  ${scan}`;
+  } else {
+    dot.className = 'status-dot offline';
+    status.textContent = 'Trader Offline';
+  }
+}
+
+function renderEventLog(events) {
+  const grid = document.getElementById('notif-grid');
+  document.getElementById('notif-count').textContent = events.length;
+
+  if (!events.length) {
+    grid.innerHTML = '<div class="notif-empty">No activity yet — trader is scanning...</div>';
+    return;
+  }
+
+  grid.innerHTML = [...events].reverse().map(e => {
+    if (typeof e === 'string') {
+      // legacy string format fallback
+      return `<div class="notif-card info">
+        <div class="notif-header"><span class="notif-label">Info</span></div>
+        <div class="notif-detail">${e}</div>
+      </div>`;
+    }
+
+    if (e.type === 'enter') {
+      return `<div class="notif-card enter">
+        <div class="notif-header">
+          <span class="notif-label">↓ Short Entered</span>
+          <span class="notif-time">${e.time}</span>
+        </div>
+        <div class="notif-ticker">${e.ticker}</div>
+        <div class="notif-detail">$${e.price.toFixed(2)} &nbsp;·&nbsp; Score ${e.score} &nbsp;·&nbsp; ${e.sector}</div>
+      </div>`;
+    }
+
+    if (e.type === 'close') {
+      const win = e.pnl >= 0;
+      return `<div class="notif-card ${win ? 'profit' : 'loss'}">
+        <div class="notif-header">
+          <span class="notif-label">${win ? '✓ Closed Profit' : '✗ Closed Loss'}</span>
+          <span class="notif-time">${e.time}</span>
+        </div>
+        <div class="notif-ticker">${e.ticker}</div>
+        <div class="notif-detail">$${e.entry.toFixed(2)} → $${e.exit.toFixed(2)} &nbsp;·&nbsp; ${e.reason} &nbsp;·&nbsp; ${e.duration}m</div>
+        <div class="notif-pnl ${win ? 'positive' : 'negative'}">${e.pnl >= 0 ? '+' : ''}${e.pnl.toFixed(3)}%</div>
+      </div>`;
+    }
+
+    if (e.type === 'skip') {
+      return `<div class="notif-card skip">
+        <div class="notif-header">
+          <span class="notif-label">⊘ Skipped</span>
+          <span class="notif-time">${e.time}</span>
+        </div>
+        <div class="notif-ticker">${e.ticker}</div>
+        <div class="notif-detail">${e.reason}</div>
+      </div>`;
+    }
+
+    if (e.type === 'info') {
+      return `<div class="notif-card info">
+        <div class="notif-header">
+          <span class="notif-label">⚡ Info</span>
+          <span class="notif-time">${e.time}</span>
+        </div>
+        <div class="notif-detail">${e.message}</div>
+      </div>`;
+    }
+
+    return '';
+  }).join('');
+}
+
+// Auto-refresh every 60 seconds to stay in sync with trader loop
+setInterval(loadData, 60000);
+
+// Load on page open
+loadData();
+</script>
+</body>
+</html>

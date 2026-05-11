@@ -166,7 +166,7 @@ def get_live_prices(tickers):
 # Universe scan
 # ---------------------------------------------------------------------------
 
-def scan_for_entries(min_score, skip):
+def scan_for_entries(min_score, skip, headless=False):
     universe = get_universe()
     candidates = []
     total = len(universe)
@@ -176,8 +176,9 @@ def scan_for_entries(min_score, skip):
         if not chunk:
             continue
 
-        sys.stdout.write(f'\r  Scanning {min(i + BATCH_SIZE, total)}/{total}...')
-        sys.stdout.flush()
+        if not headless:
+            sys.stdout.write(f'\r  Scanning {min(i + BATCH_SIZE, total)}/{total}...')
+            sys.stdout.flush()
 
         try:
             raw = yf.download(
@@ -213,8 +214,9 @@ def scan_for_entries(min_score, skip):
             except Exception:
                 continue
 
-    sys.stdout.write(f'\r  Scan complete — {len(candidates)} candidates from {total} tickers\n')
-    sys.stdout.flush()
+    if not headless:
+        sys.stdout.write(f'\r  Scan complete — {len(candidates)} candidates from {total} tickers\n')
+        sys.stdout.flush()
     return sorted(candidates, key=lambda c: c['score'], reverse=True)
 
 
@@ -358,7 +360,7 @@ def draw_dashboard(state, daily_rows, live_prices, regime_label, min_entry,
 # Main loop
 # ---------------------------------------------------------------------------
 
-def run(include_sp400=False):
+def run(include_sp400=False, headless=False):
     state        = load_state()
     daily_rows   = {}
     live_prices  = {}
@@ -371,7 +373,8 @@ def run(include_sp400=False):
     min_entry    = regime_min_score(regime)
     regime_label = {'bear': 'Bear', 'transition': 'Transition', 'bull': 'Bull'}.get(regime, regime)
 
-    print('Starting live paper trader — press Ctrl+C to stop.')
+    if not headless:
+        print('Starting live paper trader — press Ctrl+C to stop.')
 
     try:
         while True:
@@ -407,14 +410,37 @@ def run(include_sp400=False):
                             'exit_reason':   reason,
                             'duration_mins': mins,
                         })
-                        pnl_str = f'{pnl:+.2%}'
-                        event_log.append(
-                            f'{datetime.now(ET).strftime("%H:%M")}  '
-                            f'CLOSED {ticker}  {pnl_str}  ({reason}, {mins}m)'
-                        )
+                        event_log.append({
+                            'type':     'close',
+                            'time':     datetime.now(ET).strftime('%H:%M'),
+                            'ticker':   ticker,
+                            'entry':    round(pos['entry_price'], 2),
+                            'exit':     round(price, 2),
+                            'pnl':      round(pnl * 100, 3),
+                            'reason':   reason,
+                            'duration': mins,
+                        })
                         del state['positions'][ticker]
                         live_prices.pop(ticker, None)
                         daily_rows.pop(ticker, None)
+
+            # ---- snapshot portfolio value every tick ----
+            if state['positions'] and live_prices:
+                pnls = [
+                    (pos['entry_price'] - live_prices[t]) / pos['entry_price'] * 100
+                    for t, pos in state['positions'].items()
+                    if live_prices.get(t, 0) > 0
+                ]
+                if pnls:
+                    avg_pnl   = sum(pnls) / len(pnls)
+                    portfolio  = round(500 * (1 + avg_pnl / 100), 2)
+                    history    = state.get('portfolio_history', [])
+                    history.append({
+                        'time':  datetime.now(ET).strftime('%m/%d %H:%M'),
+                        'value': portfolio,
+                        'pct':   round(avg_pnl, 3),
+                    })
+                    state['portfolio_history'] = history[-500:]
 
             # ---- 2. rescan universe if due ----
             if now_ts - last_scan_ts >= SCAN_INTERVAL:
@@ -424,11 +450,11 @@ def run(include_sp400=False):
                 sector_map   = get_sector_map()
 
                 skip       = set(state['positions'].keys())
-                candidates = scan_for_entries(min_entry, skip)
+                candidates = scan_for_entries(min_entry, skip, headless=headless)
                 time_str   = datetime.now(ET).strftime('%H:%M')
 
                 if not is_entry_time_ok():
-                    event_log.append(f'{time_str}  Entries blocked (blackout window)')
+                    event_log.append({'type': 'info', 'time': time_str, 'message': 'Entries blocked — blackout window'})
                 else:
                     for c in candidates:
                         ticker = c['ticker']
@@ -438,10 +464,12 @@ def run(include_sp400=False):
                         # Sector concentration filter
                         sect = sector_map.get(ticker, 'Unknown')
                         if sector_count(sect, state['positions'], sector_map) >= MAX_PER_SECTOR:
-                            event_log.append(
-                                f'{time_str}  SKIP {ticker}  '
-                                f'({SECTOR_SHORT.get(sect, sect)} at {MAX_PER_SECTOR}/{MAX_PER_SECTOR})'
-                            )
+                            event_log.append({
+                                'type':   'skip',
+                                'time':   time_str,
+                                'ticker': ticker,
+                                'reason': f'{SECTOR_SHORT.get(sect, sect)} sector full ({MAX_PER_SECTOR}/{MAX_PER_SECTOR})',
+                            })
                             continue
 
                         if is_squeeze_risk(ticker):
@@ -465,10 +493,14 @@ def run(include_sp400=False):
                         daily_rows[ticker] = latest
                         live_prices[ticker] = price
                         skip.add(ticker)
-                        event_log.append(
-                            f'{time_str}  ENTERED {ticker}  ${price:.2f}  '
-                            f'score={c["score"]}  {SECTOR_SHORT.get(sect, sect)}'
-                        )
+                        event_log.append({
+                            'type':   'enter',
+                            'time':   time_str,
+                            'ticker': ticker,
+                            'price':  round(price, 2),
+                            'score':  c['score'],
+                            'sector': SECTOR_SHORT.get(sect, sect),
+                        })
 
                 # refresh daily rows for existing positions not just scanned
                 stale = [t for t in state['positions'] if t not in daily_rows]
@@ -478,23 +510,36 @@ def run(include_sp400=False):
                 last_scan_ts  = now_ts
                 last_scan_str = datetime.now(ET).strftime('%H:%M')
 
-            # ---- 3. redraw dashboard ----
-            next_scan_in = max(0, int(SCAN_INTERVAL - (time.time() - last_scan_ts)))
-            draw_dashboard(state, daily_rows, live_prices, regime_label,
-                           min_entry, next_scan_in, last_scan_str, event_log,
-                           sector_map)
-
+            # ---- 3. persist state (always) + draw dashboard (terminal only) ----
+            state['event_log']    = event_log[-30:]
+            state['trader_meta']  = {
+                'regime':       regime_label,
+                'min_entry':    min_entry,
+                'last_scan':    last_scan_str,
+                'market_open':  is_market_open(),
+                'next_scan_in': max(0, int(SCAN_INTERVAL - (time.time() - last_scan_ts))),
+            }
             save_state(state)
 
-            if not is_market_open():
-                secs = time_to_open()
-                print(f'  Market closed. Next open in {secs // 3600}h {(secs % 3600) // 60}m.')
+            if not headless:
+                next_scan_in = max(0, int(SCAN_INTERVAL - (time.time() - last_scan_ts)))
+                draw_dashboard(state, daily_rows, live_prices, regime_label,
+                               min_entry, next_scan_in, last_scan_str, event_log,
+                               sector_map)
+                if not is_market_open():
+                    secs = time_to_open()
+                    print(f'  Market closed. Next open in {secs // 3600}h {(secs % 3600) // 60}m.')
 
             time.sleep(PRICE_INTERVAL)
 
     except KeyboardInterrupt:
         save_state(state)
-        print('\n\nStopped. State saved to', STATE_FILE)
+        if not headless:
+            print('\n\nStopped. State saved to', STATE_FILE)
+    except Exception as e:
+        save_state(state)
+        if not headless:
+            print(f'\nTrader error: {e}')
 
 
 if __name__ == '__main__':
